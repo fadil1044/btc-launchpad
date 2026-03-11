@@ -28,7 +28,56 @@ export default function Launch() {
     setTxState('signing');
     setErrorMsg('');
     try {
-      const result = await signTx({
+      const handleLaunch = async () => {
+  if (!valid) return;
+  setTxState('signing');
+  setErrorMsg('');
+  try {
+    const w = window.opnet;
+    if (!w) throw new Error('OP_WALLET not found');
+
+    const params = [
+      form.name,
+      form.symbol.toUpperCase(),
+      Number(form.supply),
+      Number(form.decimals),
+      form.description || '',
+      address || '',
+    ];
+
+    let result = null;
+
+    if (typeof w.signInteraction === 'function') {
+      result = await w.signInteraction({
+        to: LAUNCHPAD_CONTRACT,
+        method: 'deployToken',
+        params: params,
+        value: 0,
+      });
+    } else if (typeof w.executeContract === 'function') {
+      result = await w.executeContract(
+        LAUNCHPAD_CONTRACT,
+        'deployToken',
+        params,
+        0
+      );
+    } else if (typeof w.signAndSend === 'function') {
+      result = await w.signAndSend({
+        to: LAUNCHPAD_CONTRACT,
+        data: JSON.stringify({ method: 'deployToken', params }),
+        value: 0,
+      });
+    } else {
+      throw new Error('Please update OP_WALLET to the latest version');
+    }
+
+    setTxHash(result?.txid || result?.hash || 'submitted');
+    setTxState('success');
+  } catch (err) {
+    setErrorMsg(err?.message || 'Transaction failed');
+    setTxState('error');
+  }
+};
         to: LAUNCHPAD_CONTRACT,
         method: 'deployToken',
         params: [
