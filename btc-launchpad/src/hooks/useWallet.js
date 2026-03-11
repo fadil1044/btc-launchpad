@@ -18,46 +18,39 @@ export function useWallet() {
     }
   }, []);
 
+  const getAddress = (res) => {
+    if (!res) return null;
+    if (typeof res === 'string' && res.length > 5) return res;
+    if (res.address) return res.address;
+    if (res.p2tr) return res.p2tr;
+    if (res.taproot) return res.taproot;
+    if (res.nativeSegwit) return res.nativeSegwit;
+    if (res.segwit) return res.segwit;
+    if (res.accounts) return getAddress(res.accounts[0]);
+    if (Array.isArray(res) && res.length > 0) return getAddress(res[0]);
+    return null;
+  };
+
   const connect = useCallback(async () => {
     setError(null);
     const w = window.opnet;
-    if (!w) {
-      setError('OP_WALLET not installed');
-      return false;
-    }
+    if (!w) { setError('OP_WALLET not installed'); return false; }
     setIsConnecting(true);
     try {
-      // Try connect method
-      let addr = null;
+      let res = null;
+      if (typeof w.connect === 'function') res = await w.connect();
+      else if (typeof w.requestAccounts === 'function') res = await w.requestAccounts();
+      else if (typeof w.enable === 'function') res = await w.enable();
+      else throw new Error('No connect method on OP_WALLET');
 
-      if (typeof w.connect === 'function') {
-        const res = await w.connect();
-        if (typeof res === 'string') addr = res;
-        else if (res?.address) addr = res.address;
-        else if (res?.p2tr) addr = res.p2tr;
-        else if (res?.nativeSegwit) addr = res.nativeSegwit;
-        else if (res?.taproot) addr = res.taproot;
-        else if (Array.isArray(res) && res[0]) addr = typeof res[0] === 'string' ? res[0] : res[0]?.address;
-      }
-
-      if (!addr && typeof w.requestAccounts === 'function') {
-        const res = await w.requestAccounts();
-        if (Array.isArray(res) && res[0]) addr = typeof res[0] === 'string' ? res[0] : res[0]?.address;
-        else if (typeof res === 'string') addr = res;
-      }
-
-      if (!addr) throw new Error('Could not get address from OP_WALLET');
+      const addr = getAddress(res);
+      if (!addr) throw new Error('Could not read address from wallet');
 
       setAddress(addr);
       setIsConnected(true);
       return true;
     } catch (err) {
-      const msg = err?.message || 'Connection failed';
-      if (msg.includes('rejected') || err?.code === 4001) {
-        setError('Rejected by user');
-      } else {
-        setError(msg);
-      }
+      setError(err?.code === 4001 ? 'Rejected by user' : err?.message || 'Failed');
       return false;
     } finally {
       setIsConnecting(false);
@@ -74,13 +67,17 @@ export function useWallet() {
   const signTx = useCallback(async (txData) => {
     if (!isConnected) throw new Error('Wallet not connected');
     const w = window.opnet;
-    // Try every known method
-    if (typeof w.signInteraction === 'function') return await w.signInteraction(txData);
-    if (typeof w.executeContract === 'function') return await w.executeContract(txData.to, txData.method, txData.params || [], txData.value || 0);
-    if (typeof w.signAndSend === 'function') return await w.signAndSend(txData);
-    if (typeof w.sendTransaction === 'function') return await w.sendTransaction(txData);
-    if (typeof w.sendBitcoin === 'function') return await w.sendBitcoin(txData.to, txData.value || 0);
-    throw new Error('OP_WALLET: no transaction method found. Please update OP_WALLET.');
+    try {
+      if (typeof w.signInteraction === 'function') return await w.signInteraction(txData);
+      if (typeof w.executeContract === 'function') return await w.executeContract(txData.to, txData.method, txData.params || [], txData.value || 0);
+      if (typeof w.signAndSend === 'function') return await w.signAndSend(txData);
+      if (typeof w.sendTransaction === 'function') return await w.sendTransaction(txData);
+      if (typeof w.sendBitcoin === 'function') return await w.sendBitcoin(txData.to, txData.value || 0);
+      throw new Error('OP_WALLET needs to be updated — no transaction method found');
+    } catch (err) {
+      if (err?.code === 4001) throw new Error('Transaction rejected by user');
+      throw err;
+    }
   }, [isConnected]);
 
   return { address, isConnected, isConnecting, error, installed, connect, disconnect, signTx };
